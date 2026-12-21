@@ -9,8 +9,8 @@ class Landscape:FrameworkElement {
         g.PushClip(new RectangleGeometry(bounds,10,10));
         LinearGradientBrush sky=new LinearGradientBrush();
         sky.StartPoint=new Point(.5,0);sky.EndPoint=new Point(.5,1);
-        sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#263957").Color,0));
-        sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#6993A6").Color,.46));
+        sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#749AAF").Color,0));
+        sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#DCEAE8").Color,.38));
         sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#FFCE9A").Color,.68));
         sky.GradientStops.Add(new GradientStop(PanelApp.Ink("#80ADB2").Color,1));
         g.DrawRectangle(sky,null,bounds);
@@ -38,7 +38,7 @@ class Landscape:FrameworkElement {
                 double u=1-i/width;
                 double baseY=layer==0?108:151;
                 double y=baseY-u*(layer==0?39:64)+4*Math.Sin(i/26.0);
-                double h=3+u*r.Next(12,layer==0?35:94);
+                double h=3+u*r.Next(12,layer==0?25:48);
                 g.DrawRectangle(b,null,new Rect(i,y,3,baseY-y+5));
                 g.PushTransform(new MatrixTransform(h,0,0,h,i,y+2));
                 g.DrawGeometry(b,null,Geometry.Parse("M0 -1L-.13 -.52H-.07L-.19 -.25H-.13L-.24 0H.24L.13 -.25H.19L.07 -.52H.13Z"));
