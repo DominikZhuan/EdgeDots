@@ -13,11 +13,11 @@ class Check {
     left.ResizeDot(2);right.ResizeDot(2);
     foreach(var dir in new[]{new Vector(-1,0),new Vector(1,0),new Vector(0,-1),new Vector(0,1),new Vector(-1,-1)}){
         var m=new Movement();
-        Vector key=Movement.Target(1,(int)dir.X,(int)dir.Y,false,16);
+        Vector key=Movement.Target(1,(int)dir.X,(int)dir.Y,false,1);
         Vector total=new Vector();
         for(int n=0;n<1200;n++){
             var prev=m.Offset;
-            m.Advance(key,16,5,1.0/60,true);
+            m.AdvanceLoop(key,.78,1.0/60);
             var delta=new Vector(Movement.Wrap(m.Offset.X-prev.X,2),Movement.Wrap(m.Offset.Y-prev.Y,6));
             if(delta*dir<=0 || delta.Length>.014)throw new Exception("stalled or reversed");
             total+=delta;
@@ -34,8 +34,8 @@ class Check {
             if(Math.Abs(sum-5)>.00001)throw new Exception("seam lost a dot");
         }
         Assert(total.Length>15.5 && total.Length<15.6,"20s continued motion "+dir);
-        for(int n=0;n<90;n++)m.Advance(new Vector(),16,5,.016,true);
-        Assert(!m.Advance(new Vector(),16,5,.016,true),"release comes to rest");
+        for(int n=0;n<90;n++)m.AdvanceLoop(new Vector(),.78,.016);
+        Assert(!m.AdvanceLoop(new Vector(),.78,.016),"release comes to rest");
     }
     left.Position(new Vector(-.50,-.5),true,false,1,72,1,false);
     Assert(left.centers[0].X<67.5 && left.centers[6].X>67.5 &&
@@ -44,10 +44,32 @@ class Check {
     Assert(left.weights[0]<.1 && left.weights[6]>.9,"A exits left and enters right");
     left.Position(new Vector(0,-.60),true,false,1,72,1,false);
     Assert(left.weights[0]==0 && left.weights[5]>.99 && left.centers[5].Y>980,"W exits at top and enters bottom");
-    var slow=new Movement();var fast=new Movement();
-    for(int n=0;n<30;n++)slow.Advance(new Vector(-16,0),16,5,1.0/30,true);
-    for(int n=0;n<144;n++)fast.Advance(new Vector(-16,0),16,5,1.0/144,true);
-    Assert((slow.Offset-fast.Offset).Length<.00001,"same distance at 30 and 144 Hz");
+    foreach(int hz in new[]{30,60,144}){
+        foreach(double rate in new[]{.30,1.38,2.40,3.275,8.00}){
+            var m=new Movement();
+            var key=Movement.Target(1,-1,0,false,1);
+            double cycles=0;
+            for(int n=0;n<11*hz;n++){
+                var prev=m.Offset;
+                m.AdvanceLoop(key,rate,1.0/hz);
+                double step=Movement.Wrap(prev.X-m.Offset.X,1);
+                if(step<=0)throw new Exception("loop stalled or reversed");
+                if(n>=hz)cycles+=step; // measure ten seconds after easing in
+            }
+            Assert(Math.Abs(cycles-rate*10)<.00001,rate+" cycles/s at "+hz+" Hz");
+        }
+        var sprint=new Movement();
+        var up=Movement.Target(1,0,-1,true,1);
+        double distance=0;
+        for(int n=0;n<2*hz;n++){
+            var prev=sprint.Offset;
+            sprint.AdvanceLoop(up,8,1.0/hz);
+            double dy=Movement.Wrap(prev.Y-sprint.Offset.Y,1);
+            if(dy<=0)throw new Exception("vertical sprint reversed");
+            if(n>=hz)distance+=dy;
+        }
+        Assert(Math.Abs(distance-11.2)<.00001,"vertical sprint at "+hz+" Hz");
+    }
     left.Position(new Vector(-32,0),false,false,1,32,1,false);
     Assert(left.Count==6 && left.centers[0].X==35.5,"classic layout");
  }
@@ -144,6 +166,42 @@ class Check {
  static void Click(Window w,string id) {
     ((Button)w.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
  }
+ static void RateControls(PanelApp p) {
+    var w=p.Ui;
+    var loop=(Slider)w.FindName("LoopRate");
+    var classic=(Slider)w.FindName("Speed");
+    var value=(TextBlock)w.FindName("SpeedText");
+    Assert(loop.IsVisible && !classic.IsVisible && !loop.IsSnapToTickEnabled &&
+           loop.Minimum==.3 && loop.Maximum==8 && loop.Value==2.4,"continuous loop slider and range");
+    loop.Value=3.275;
+    var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,120);
+    wheel.RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent;
+    loop.RaiseEvent(wheel);
+    Assert(wheel.Handled && Math.Abs(loop.Value-3.285)<1e-8,"wheel fine tuning");
+    loop.Value=8;
+    Assert(value.Text==8d.ToString("0.00")+" 次/秒","live loop speed display");
+    var mini=(Dots)((Canvas)w.FindName("Scene")).Children[1];
+    var reference=new Movement();
+    for(int n=0;n<180;n++){
+        if(n==70)loop.Value=1.38;
+        if(n==100)((Slider)w.FindName("Band")).Value=90;
+        var mouse=n>=120?new Vector(-.5,0):new Vector();
+        p.AdvanceMotion(n<120?-1:0,0,false,mouse,1.0/60);
+        reference.AdvanceLoop(n<120?new Vector(-1,0):mouse,loop.Value,1.0/60);
+        double band=n<100?28.8:36;
+        if(Math.Abs(mini.centers[0].X-(mini.Width/2+reference.Offset.X*band/1.3))>1e-6)
+            throw new Exception("speed or width change disrupted loop");
+    }
+    Assert(true,"live speed and width changes preserve phase with keyboard and mouse");
+    Click(w,"Classic");
+    Assert(!loop.IsVisible && classic.IsVisible && classic.IsSnapToTickEnabled && value.Text=="5 / 10","classic response unchanged");
+    classic.Value=9;
+    Click(w,"Phone");
+    Assert(loop.Value==1.38 && value.Text==1.38.ToString("0.00")+" 次/秒","loop rate separate from classic");
+    Click(w,"Classic");
+    Assert(value.Text=="9 / 10","classic response retained");
+    Click(w,"Phone");
+ }
  static void MouseTests() {
     var m=new MouseLook();var raw=new RawMouse();
     int header=IntPtr.Size==8?24:16;
@@ -198,6 +256,7 @@ class Check {
  var bmp=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
  bmp.Render(root);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
  using(var f=File.Create("work/preview.png"))enc.Save(f);
+ RateControls(p);
  p.Select(2);p.Select(1);p.Select(0);
  if(args.Length>0){
  SendMessage(helper.Handle,0x312,new IntPtr(12),IntPtr.Zero);

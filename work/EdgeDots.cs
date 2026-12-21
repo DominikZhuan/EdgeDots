@@ -30,12 +30,11 @@ class Movement {
     public static double Wrap(double v,double period) {
         return v-period*Math.Floor(v/period+.5);
     }
-    public bool Advance(Vector input,double amp,double rate,double seconds,bool phone) {
-        if(!phone)return Step(input,rate,seconds);
-        // Integrate speed in pitches per second, never cap the distance travelled.
+    public bool AdvanceLoop(Vector input,double cyclesPerSecond,double seconds) {
+        // A single held direction has unit length. One cycle is one column or row pitch.
         // Use an exact exponential integral so the path survives variable frame times.
         if(seconds<=0 || seconds>.25){velocity=new Vector();return false;}
-        Vector target=input/amp*(.18+.12*rate);
+        Vector target=input*cyclesPerSecond;
         double tau=.065;
         double k=1-Math.Exp(-seconds/tau);
         Vector step=target*seconds+(velocity-target)*(tau*k);
@@ -197,7 +196,7 @@ class PanelApp {
     bool sampling;
     readonly Stopwatch sampleClock=Stopwatch.StartNew();
     byte[] landscapePixels;
-    Slider amp,band,speed,alpha,gain,release,diameter;
+    Slider amp,band,speed,loopRate,alpha,gain,release,diameter;
     double Travel {get{return phone?band.Value:amp.Value;}}
     int mode=0, last=1, input=0, source=0;
     bool flipY,mouseError,closing;
@@ -248,12 +247,19 @@ class PanelApp {
         gain=Find<Slider>("Gain"); release=Find<Slider>("Release");
         diameter=Find<Slider>("Diameter");
         band=Find<Slider>("Band");
+        loopRate=Find<Slider>("LoopRate");
+        loopRate.ValueChanged+=delegate{UpdateSpeedText();};
+        loopRate.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){
+            double next=loopRate.Value+loopRate.SmallChange*e.Delta/120.0;
+            loopRate.Value=Math.Max(loopRate.Minimum,Math.Min(loopRate.Maximum,next));
+            e.Handled=true;
+        };
         band.ValueChanged+=delegate{generation++;Update();};
         diameter.ValueChanged+=delegate{generation++;Update();};
         gain.ValueChanged+=delegate{Update();};
         release.ValueChanged+=delegate{Update();};
         amp.ValueChanged+=delegate{Update();};
-        speed.ValueChanged+=delegate{Update();};
+        speed.ValueChanged+=delegate{UpdateSpeedText();};
         alpha.ValueChanged+=delegate{Update();};
         modes=new Button[]{Btn("Fixed"),Btn("Follow"),Btn("Reverse")};
         for(int i=0;i<3;i++) {int j=i; modes[i].Click+=delegate{Select(j);};}
@@ -368,6 +374,9 @@ class PanelApp {
         timer.Interval=TimeSpan.FromMilliseconds(Listening?16:120);
         Update();
     }
+    void UpdateSpeedText() {
+        Label("SpeedText").Text=phone?loopRate.Value.ToString("0.00")+" 次/秒":speed.Value+" / 10";
+    }
     public void Update() {
         string keys=new[]{"WASD + 方向键","仅方向键","仅 WASD"}[input];
         Btn("Input").Content=keys+"   ›";
@@ -388,7 +397,7 @@ class PanelApp {
         Label("Hint").Foreground=Ink(mouseError?"#FFBE91":"#ADBDCD");
         Label("Hint").Text=mouseError?"鼠标输入切换失败，请重试或选择仅键盘。":
             mode==0?"固定模式下圆点保持静止。选择同向或反向即可恢复联动。":
-            phone?(source==1?"持续移动鼠标即可循环。横向在两侧各自的范围内移动，纵向首尾衔接。":"长按方向键持续循环。左右各自横向循环，上下首尾相接，Shift 加速。"):
+            phone?(source==1?"持续移动鼠标即可循环。拖动循环速度滑块调速，滚轮微调。":"长按方向键持续循环，Shift 加速。拖动循环速度滑块调速，滚轮微调。"):
             source==2?"按键移动，松开回中。按住 Shift 可增幅加速。":
             source==1?"移动鼠标预览，移动越快偏移越大，停下后自动回中。":
             "移动鼠标或按方向键预览，停下后自动回中。按住 Shift 可为键盘移动加速。";
@@ -396,11 +405,13 @@ class PanelApp {
         Label("ReturnText").Text=release.Value+" ms";
         amp.Visibility=phone?Visibility.Collapsed:Visibility.Visible;
         band.Visibility=phone?Visibility.Visible:Visibility.Collapsed;
+        speed.Visibility=amp.Visibility;
+        loopRate.Visibility=band.Visibility;
         Label("AmpTitle").Text=phone?"循环宽度":"移动幅度";
         Label("SpeedTitle").Text=phone?"循环速度":"响应速度";
         Label("ReturnTitle").Text=phone?"鼠标缓停":"鼠标回中";
         Label("AmpText").Text=Travel+" px";
-        Label("SpeedText").Text=speed.Value+" / 10";
+        UpdateSpeedText();
         Label("AlphaText").Text=alpha.Value+" %";
         Label("DiameterText").Text=diameter.Value+" %";
         for(int side=0;side<2;side++){
@@ -455,10 +466,16 @@ class PanelApp {
             y=Pressed('S',40)-Pressed('W',38);
         }
         bool shift=(x!=0 || y!=0) && Native.Down(16);
-        var keyboard=Movement.Target(mode,x,y,shift,amp.Value);
         var mouse=MouseActive?look.Step(raw.Take(),elapsed,gain.Value/10,release.Value,mode,flipY):new Vector();
-        var target=MouseLook.Combine(keyboard,mouse,amp.Value);
-        if(movement.Advance(target,amp.Value,speed.Value*(shift && !phone?1.35:1),elapsed,phone)) Paint();
+        AdvanceMotion(x,y,shift,mouse,elapsed);
+    }
+    internal void AdvanceMotion(int x,int y,bool shift,Vector mouse,double elapsed) {
+        double scale=phone?1:amp.Value;
+        var keyboard=Movement.Target(mode,x,y,shift,scale);
+        var target=MouseLook.Combine(keyboard,mouse,scale);
+        bool moved=phone?movement.AdvanceLoop(target,loopRate.Value,elapsed)
+                        :movement.Step(target,speed.Value*(shift?1.35:1),elapsed);
+        if(moved)Paint();
     }
 }
 class Program {
