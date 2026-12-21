@@ -44,18 +44,11 @@ class Movement {
         Offset=new Vector(Wrap(Offset.X+step.X,2),Wrap(Offset.Y+step.Y,6));
         return true;
     }
-    public static Vector Target(int mode,int dx,int dy,bool shift,double amp) {
+    public static Vector Target(int mode,int dx,int dy,bool shift) {
         if(mode==0 || (dx==0 && dy==0)) return new Vector();
         Vector v=new Vector(dx,dy);
         v.Normalize();
-        return v * (mode==1 ? amp : -amp) * (shift ? 1.4 : 1);
-    }
-    public bool Step(Vector target,double rate,double elapsed) {
-        Vector before=Offset;
-        double k=1-Math.Exp(-Math.Min(elapsed,.06)*(3+rate*1.65));
-        Offset+=(target-Offset)*k;
-        if ((target-Offset).LengthSquared<.0025) Offset=target;
-        return before!=Offset;
+        return v * (mode==1 ? 1 : -1) * (shift ? 1.4 : 1);
     }
 }
 class Dots : FrameworkElement {
@@ -65,9 +58,6 @@ class Dots : FrameworkElement {
     internal readonly double[] weights=new double[12];
     static readonly Brush charcoal=new SolidColorBrush(Color.FromRgb(9,15,21));
     double factor=1;
-    bool phone;
-    public int Count {get{return phone?5:6;}}
-    public double Level(int i){return phone?.5+(i-2)*.184:.125+i*.15;}
     internal double Radius {get{return Math.Max(2.6,Height/190)*factor;}}
     static double Fade(double d,double edge,double overlap) {
         double f=Math.Max(0,Math.Min(1,(edge+overlap-Math.Abs(d))/(2*overlap)));
@@ -78,25 +68,19 @@ class Dots : FrameworkElement {
         weights[slot]=amount;
         centers[slot]=new Point(x,y);
     }
-    public void Position(Vector delta,bool mobile,bool right,double scale,double amp,double alpha,bool preview) {
-        phone=mobile; Opacity=alpha;
-        if(mobile){
-            // Each screen edge is a separate repeating band. Both move in the same
-            // direction. Adjacent copies share the fade only while crossing the seam.
-            double band=preview?Math.Min(36,amp*.4):amp*scale;
-            double pitch=preview?.16:.184;
-            for(int col=0;col<2;col++){
-                double x=Movement.Wrap(delta.X+col,2);
-                for(int row=0;row<6;row++){
-                    double y=Movement.Wrap(delta.Y+row-2,6);
-                    Place(col*6+row,Width/2+band*x/1.30,Height*(.5+pitch*y),
-                          Fade(x,.5,.15)*Fade(y,2.5,.10));
-                }
+    public void Position(Vector delta,double bandWidth,double alpha,bool preview=false) {
+        Opacity=alpha;
+        // Both edges use the same repeating band. The extra row and column
+        // crossfade with the five visible dots as they pass a boundary.
+        double band=preview?Math.Min(36,bandWidth*.4):bandWidth*Height/1080;
+        double pitch=preview?.16:.184;
+        for(int col=0;col<2;col++){
+            double x=Movement.Wrap(delta.X+col,2);
+            for(int row=0;row<6;row++){
+                double y=Movement.Wrap(delta.Y+row-2,6);
+                Place(col*6+row,Width/2+band*x/1.30,Height*(.5+pitch*y),
+                      Fade(x,.5,.15)*Fade(y,2.5,.10));
             }
-        }else{
-            for(int i=0;i<6;i++)Place(i,Width/2+delta.X*(preview?.34:scale),
-                Height*Level(i)+delta.Y*(preview?.28:scale),1);
-            Array.Clear(weights,6,6);
         }
         InvalidateVisual();
     }
@@ -137,7 +121,7 @@ class Dots : FrameworkElement {
     public Dots(double width,double height) {
         Width=width; Height=height; IsHitTestVisible=false;
         SetTone(0);
-        Position(new Vector(),false,false,1,16,1,false);
+        Position(new Vector(),72,1);
     }
     protected override void OnRender(DrawingContext dc) {
         double r=Radius;
@@ -153,12 +137,9 @@ class Dots : FrameworkElement {
     }
 }
 class Edge : Window {
-    readonly bool isRight;
     public Dots Row;
-    public double Scale;
     public IntPtr H;
     public Edge(RectI rect, bool right) {
-        isRight=right;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         AllowsTransparency=true; Background=Brushes.Transparent;
         ShowInTaskbar=false; ShowActivated=false; Focusable=false;
@@ -171,33 +152,27 @@ class Edge : Window {
         if ((Native.GetWindowLong(H,-20)&0x080000A0)!=0x080000A0)
             throw new InvalidOperationException("无法启用鼠标穿透。");
         double dpi=HwndSource.FromHwnd(H).CompositionTarget.TransformToDevice.M11;
-        // Allow room for the largest dot, outline and sampling ring at full sprint.
+        // Allow room for the largest dot, outline and sampling ring at full band width.
         int width=(int)Math.Ceiling(Math.Max(rect.Height*.125,rect.Height*.084+18*dpi));
         int x=right ? rect.Right-width : rect.Left;
         Width=width/dpi; Height=rect.Height/dpi;
         Left=x/dpi; Top=rect.Top/dpi;
-        Scale=Height/1080;
         Row=new Dots(Width,Height);
         Content=Row;
     }
     public void Raise() { Native.SetWindowPos(H,new IntPtr(-1),0,0,0,0,0x13); }
-    public void Move(Vector delta,double alpha,bool phone=false,double amp=16) {
-        Row.Position(delta,phone,isRight,Scale,amp,alpha,false);
-    }
 }
 class PanelApp {
     public Window Ui;
     Canvas scene;
     Dots[] mini = new Dots[2];
     Edge[] edges=new Edge[2];
-    Button[] modes,sources,tones,styles;
-    bool phone=true;
+    Button[] modes,sources,tones;
     int tone, generation;
     bool sampling;
     readonly Stopwatch sampleClock=Stopwatch.StartNew();
     byte[] landscapePixels;
-    Slider amp,band,speed,loopRate,alpha,gain,release,diameter;
-    double Travel {get{return phone?band.Value:amp.Value;}}
+    Slider band,loopRate,alpha,gain,release,diameter;
     int mode=0, last=1, input=0, source=0;
     bool flipY,mouseError,closing;
     readonly RawMouse raw=new RawMouse();
@@ -243,7 +218,7 @@ class PanelApp {
             Canvas.SetLeft(mini[i],526*i);
             scene.Children.Add(mini[i]);
         }
-        amp=Find<Slider>("Amp"); speed=Find<Slider>("Speed"); alpha=Find<Slider>("Alpha");
+        alpha=Find<Slider>("Alpha");
         gain=Find<Slider>("Gain"); release=Find<Slider>("Release");
         diameter=Find<Slider>("Diameter");
         band=Find<Slider>("Band");
@@ -258,8 +233,6 @@ class PanelApp {
         diameter.ValueChanged+=delegate{generation++;Update();};
         gain.ValueChanged+=delegate{Update();};
         release.ValueChanged+=delegate{Update();};
-        amp.ValueChanged+=delegate{Update();};
-        speed.ValueChanged+=delegate{UpdateSpeedText();};
         alpha.ValueChanged+=delegate{Update();};
         modes=new Button[]{Btn("Fixed"),Btn("Follow"),Btn("Reverse")};
         for(int i=0;i<3;i++) {int j=i; modes[i].Click+=delegate{Select(j);};}
@@ -285,7 +258,7 @@ class PanelApp {
             showKey=Native.RegisterHotKey(handle,11,0x4003,0x77);
             modeKey=Native.RegisterHotKey(handle,12,0x4003,0x78);
             Label("ShowKey").Text=showKey?"Ctrl + Alt + F8     显示 / 隐藏侧点":"显示快捷键被占用，请用右侧按钮";
-            Label("ModeKey").Text=modeKey?"Ctrl + Alt + F9     固定 / 上次联动模式":"切换快捷键被占用，请在面板切换";
+            Label("ModeKey").Text=modeKey?"Ctrl + Alt + F9     固定 / 恢复联动":"切换快捷键被占用，请在面板切换";
             RefreshInput();
             timer.Start();
         };
@@ -298,10 +271,7 @@ class PanelApp {
             if(showKey)Native.UnregisterHotKey(handle,11);
             if(modeKey)Native.UnregisterHotKey(handle,12);
         };
-        styles=new Button[]{Btn("Phone"),Btn("Classic")};
-        styles[0].Click+=delegate{Style(true);};
-        styles[1].Click+=delegate{Style(false);};
-        Style(true);
+        Select(1);
     }
     IntPtr Messages(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled) {
         // Let DefWindowProc perform the foreground WM_INPUT cleanup.
@@ -322,12 +292,6 @@ class PanelApp {
             items[i].Foreground=Ink(i==index?"#83F4D9":"#D1DBE5");
             items[i].FontWeight=i==index?FontWeights.Bold:FontWeights.Normal;
         }
-    }
-    void Style(bool mobile){
-        phone=mobile;
-        Highlight(styles,mobile?0:1);
-        Select(1);
-        SetTone(tone);
     }
     void SetTone(int value) {
         generation++;tone=value;
@@ -375,7 +339,7 @@ class PanelApp {
         Update();
     }
     void UpdateSpeedText() {
-        Label("SpeedText").Text=phone?loopRate.Value.ToString("0.00")+" 次/秒":speed.Value+" / 10";
+        Label("SpeedText").Text=loopRate.Value.ToString("0.00")+" 次/秒";
     }
     public void Update() {
         string keys=new[]{"WASD + 方向键","仅方向键","仅 WASD"}[input];
@@ -396,21 +360,12 @@ class PanelApp {
         Btn("Toggle").Content=enabled?"隐藏侧点":"显示侧点";
         Label("Hint").Foreground=Ink(mouseError?"#FFBE91":"#ADBDCD");
         Label("Hint").Text=mouseError?"鼠标输入切换失败，请重试或选择仅键盘。":
-            mode==0?"固定模式下圆点保持静止。选择同向或反向即可恢复联动。":
-            phone?(source==1?"持续移动鼠标即可循环。拖动循环速度滑块调速，滚轮微调。":"长按方向键持续循环，Shift 加速。拖动循环速度滑块调速，滚轮微调。"):
-            source==2?"按键移动，松开回中。按住 Shift 可增幅加速。":
-            source==1?"移动鼠标预览，移动越快偏移越大，停下后自动回中。":
-            "移动鼠标或按方向键预览，停下后自动回中。按住 Shift 可为键盘移动加速。";
+            mode==0?"圆点已固定。选择同向或反向即可恢复联动。":
+            source==1?"持续移动鼠标即可循环。拖动速度滑块调速，滚轮微调。":
+            "按住移动键持续循环，Shift 加速。拖动速度滑块调速，滚轮微调。";
         Label("GainText").Text=(gain.Value/10).ToString("0.0")+" ×";
         Label("ReturnText").Text=release.Value+" ms";
-        amp.Visibility=phone?Visibility.Collapsed:Visibility.Visible;
-        band.Visibility=phone?Visibility.Visible:Visibility.Collapsed;
-        speed.Visibility=amp.Visibility;
-        loopRate.Visibility=band.Visibility;
-        Label("AmpTitle").Text=phone?"循环宽度":"移动幅度";
-        Label("SpeedTitle").Text=phone?"循环速度":"响应速度";
-        Label("ReturnTitle").Text=phone?"鼠标缓停":"鼠标回中";
-        Label("AmpText").Text=Travel+" px";
+        Label("BandText").Text=band.Value+" px";
         UpdateSpeedText();
         Label("AlphaText").Text=alpha.Value+" %";
         Label("DiameterText").Text=diameter.Value+" %";
@@ -431,7 +386,7 @@ class PanelApp {
                 for(int i=0;i<2;i++) {
                     edges[i]=new Edge(monitor.Bounds,i==1);
                     edges[i].Row.SetTone(tone);
-                    edges[i].Move(movement.Offset,alpha.Value/100,phone,Travel);
+                    edges[i].Row.Position(movement.Offset,band.Value,alpha.Value/100);
                     edges[i].Show(); edges[i].Raise();
                 }
                 enabled=true;
@@ -444,8 +399,8 @@ class PanelApp {
     }
     void Paint() {
         for(int i=0;i<2;i++){
-            mini[i].Position(movement.Offset,phone,i==1,1,Travel,alpha.Value/100,true);
-            if(enabled)edges[i].Move(movement.Offset,alpha.Value/100,phone,Travel);
+            mini[i].Position(movement.Offset,band.Value,alpha.Value/100,true);
+            if(enabled)edges[i].Row.Position(movement.Offset,band.Value,alpha.Value/100);
         }
     }
     int Pressed(int letter,int arrow) {
@@ -470,12 +425,9 @@ class PanelApp {
         AdvanceMotion(x,y,shift,mouse,elapsed);
     }
     internal void AdvanceMotion(int x,int y,bool shift,Vector mouse,double elapsed) {
-        double scale=phone?1:amp.Value;
-        var keyboard=Movement.Target(mode,x,y,shift,scale);
-        var target=MouseLook.Combine(keyboard,mouse,scale);
-        bool moved=phone?movement.AdvanceLoop(target,loopRate.Value,elapsed)
-                        :movement.Step(target,speed.Value*(shift?1.35:1),elapsed);
-        if(moved)Paint();
+        var keyboard=Movement.Target(mode,x,y,shift);
+        var target=MouseLook.Combine(keyboard,mouse);
+        if(movement.AdvanceLoop(target,loopRate.Value,elapsed))Paint();
     }
 }
 class Program {

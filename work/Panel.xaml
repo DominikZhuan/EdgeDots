@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="侧点  ·  EdgeDots 2.3" Width="638"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="侧点  ·  EdgeDots 2.4" Width="638"
  SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
  Background="#111A24" Foreground="#F3F7FA" FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
  <Window.Resources>
@@ -48,9 +48,7 @@
     <Ellipse Width="9" Height="9" Fill="#77E9CD" Canvas.Top="9.5" Canvas.Left="9.5"/>
    </Canvas>
    <TextBlock Text="侧点" FontSize="22" FontWeight="Bold" Margin="6,0,10,0"/>
-   <TextBlock Text="EdgeDots  2.3" Foreground="{StaticResource sub}" FontSize="13"/>
-   <Button Name="Phone" Margin="31,0,5,0" Height="32" Width="106" FontSize="13" Content="手机循环" ToolTip="每侧五点，按住按键或持续移动鼠标时沿两个方向连续循环"/>
-   <Button Name="Classic" Height="32" Width="106" FontSize="13" Content="经典跟随" ToolTip="每侧六点，按住方向键维持偏移"/>
+   <TextBlock Text="EdgeDots  2.4" Foreground="{StaticResource sub}" FontSize="13"/>
    <TextBlock Name="Status" HorizontalAlignment="Right" FontWeight="Medium" FontSize="13" Foreground="{StaticResource sub}"/>
   </DockPanel>
   <Border CornerRadius="10" ClipToBounds="True" Background="#203444">
@@ -83,12 +81,10 @@
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition Width="88"/><ColumnDefinition/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-   <TextBlock Name="AmpTitle" Text="循环宽度"/>
-   <Slider Name="Amp" Grid.Column="1" Visibility="Collapsed" Minimum="3" Maximum="32" Value="16" ToolTip="经典跟随的位移幅度，以 1080p 为基准"/>
+   <TextBlock Text="循环宽度"/>
    <Slider Name="Band" Grid.Column="1" Minimum="36" Maximum="96" TickFrequency="2" Value="72" ToolTip="每侧横向循环的范围，按 1080p 标定，随屏高缩放"/>
-   <TextBlock Name="AmpText" Grid.Column="2" Style="{StaticResource num}"/>
-   <TextBlock Name="SpeedTitle" Text="循环速度" Grid.Row="1"/>
-   <Slider Name="Speed" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Minimum="1" Maximum="10" Value="5" ToolTip="控制经典跟随的响应快慢"/>
+   <TextBlock Name="BandText" Grid.Column="2" Style="{StaticResource num}"/>
+   <TextBlock Text="循环速度" Grid.Row="1"/>
    <Slider Name="LoopRate" Grid.Row="1" Grid.Column="1" Minimum="0.30" Maximum="8.00" Value="2.40"
            IsSnapToTickEnabled="False" SmallChange="0.01" LargeChange="0.25"
            ToolTip="长按单方向键时每秒横向循环的次数或纵向移动的点距数。拖动连续调速，滚轮每格微调 0.01 次/秒。"/>

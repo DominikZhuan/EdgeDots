@@ -78,8 +78,8 @@ sealed class MouseLook {
         if(turn.LengthSquared<.000004)turn=new Vector();
         return mode==2 ? -turn : turn;
     }
-    public static Vector Combine(Vector keyboard,Vector mouse,double amp) {
+    public static Vector Combine(Vector keyboard,Vector mouse) {
         // Bound diagonal and simultaneous motion, preserving room for turns while walking.
-        return Limit(keyboard+mouse*amp,amp*1.4);
+        return Limit(keyboard+mouse,1.4);
     }
 }

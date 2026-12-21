@@ -35,16 +35,6 @@ sealed class Contrast {
 sealed class DotColumn {
     readonly int x,top,radius,width,height;
     readonly int[] centers,columns;
-    public DotColumn(int centerX,int first,int last,int distance,int count=6) {
-        x=centerX; top=first-distance; radius=distance;
-        width=distance*2+1;height=last-first+width;
-        centers=new int[count];
-        columns=new int[count];
-        for(int i=0;i<count;i++){
-            centers[i]=(int)Math.Round((last-first)*i/(double)(count-1))+distance;
-            columns[i]=distance;
-        }
-    }
     // Sample outgoing and incoming points at their own locations, including corners.
     public DotColumn(System.Windows.Point[] points,double[] weights,System.Windows.Point origin,
                      System.Windows.Point end,double dpi,int distance) {
