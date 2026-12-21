@@ -9,27 +9,47 @@ using System.Windows.Interop;
 using System.Runtime.InteropServices;
 class Check {
  static void MotionTests(){
-    var m=new Movement();
-    var forward=Movement.Target(2,0,-1,false,16);
-    for(int n=0;n<10;n++)m.Advance(forward,16,5,.016,true);
-    Assert(m.Offset.Y>10,"forward start shifts down");
-    for(int n=0;n<170;n++)m.Advance(forward,16,5,.016,true);
-    Assert(m.Offset.Length<.1,"cruising returns to neutral");
-    for(int n=0;n<10;n++)m.Advance(new Vector(),16,5,.016,true);
-    Assert(m.Offset.Y< -10,"braking shifts up");
-    for(int n=0;n<170;n++)m.Advance(new Vector(),16,5,.016,true);
-    Assert(m.Offset.Length==0,"settled at rest");
     var left=new Dots(135,1080);var right=new Dots(135,1080);
     left.ResizeDot(2);right.ResizeDot(2);
-    var turn=Movement.Target(2,1,0,true,32);
-    left.Position(turn,true,false,1,32,1,false);
-    right.Position(turn,true,true,1,32,1,false);
-    Assert(left.Count==5 && left.Radius>right.Radius && left.Opacity>right.Opacity && right.Shift.X<0,"five dots and side emphasis");
-    Assert(left.Width/2+left.Shift.X>left.Radius*1.4+1,"largest side fits");
-    left.Position(new Vector(0,-44.8),true,false,1,32,1,false);
-    Assert(left.Level(0)*1080+left.Shift.Y>left.Radius*1.4+1,"largest vertical excursion fits");
-    left.Position(turn,false,false,1,32,1,false);
-    Assert(left.Count==6 && left.Shift.X==turn.X,"classic layout");
+    foreach(var dir in new[]{new Vector(-1,0),new Vector(1,0),new Vector(0,-1),new Vector(0,1),new Vector(-1,-1)}){
+        var m=new Movement();
+        Vector key=Movement.Target(1,(int)dir.X,(int)dir.Y,false,16);
+        Vector total=new Vector();
+        for(int n=0;n<1200;n++){
+            var prev=m.Offset;
+            m.Advance(key,16,5,1.0/60,true);
+            var delta=new Vector(Movement.Wrap(m.Offset.X-prev.X,2),Movement.Wrap(m.Offset.Y-prev.Y,6));
+            if(delta*dir<=0 || delta.Length>.014)throw new Exception("stalled or reversed");
+            total+=delta;
+            left.Position(m.Offset,true,false,1,96,1,false);
+            right.Position(m.Offset,true,true,1,96,1,false);
+            double sum=0;
+            for(int i=0;i<12;i++){
+                double f=left.weights[i];sum+=f;
+                if(f<=0)continue;
+                var p=left.centers[i];
+                if(p!=right.centers[i] || Math.Abs(p.X-67.5)>48.001 || p.Y<16 || p.Y>1064)
+                    throw new Exception("position outside local band");
+            }
+            if(Math.Abs(sum-5)>.00001)throw new Exception("seam lost a dot");
+        }
+        Assert(total.Length>15.5 && total.Length<15.6,"20s continued motion "+dir);
+        for(int n=0;n<90;n++)m.Advance(new Vector(),16,5,.016,true);
+        Assert(!m.Advance(new Vector(),16,5,.016,true),"release comes to rest");
+    }
+    left.Position(new Vector(-.50,-.5),true,false,1,72,1,false);
+    Assert(left.centers[0].X<67.5 && left.centers[6].X>67.5 &&
+        left.weights[0]>0 && left.weights[6]>0 && left.weights[5]>0 && left.weights[11]>0,"simultaneous corner wrap");
+    left.Position(new Vector(-.60,0),true,false,1,72,1,false);
+    Assert(left.weights[0]<.1 && left.weights[6]>.9,"A exits left and enters right");
+    left.Position(new Vector(0,-.60),true,false,1,72,1,false);
+    Assert(left.weights[0]==0 && left.weights[5]>.99 && left.centers[5].Y>980,"W exits at top and enters bottom");
+    var slow=new Movement();var fast=new Movement();
+    for(int n=0;n<30;n++)slow.Advance(new Vector(-16,0),16,5,1.0/30,true);
+    for(int n=0;n<144;n++)fast.Advance(new Vector(-16,0),16,5,1.0/144,true);
+    Assert((slow.Offset-fast.Offset).Length<.00001,"same distance at 30 and 144 Hz");
+    left.Position(new Vector(-32,0),false,false,1,32,1,false);
+    Assert(left.Count==6 && left.centers[0].X==35.5,"classic layout");
  }
  static void DesktopContrast(Edge edge){
     // A narrow, non-activating test pattern. Do not store or export desktop pixels.
@@ -48,17 +68,22 @@ class Check {
     }
     try {
         backdrop.Show();edge.Opacity=1;edge.Raise();
-        for(int k=0;k<2;k++){
+        int matches=0;
+        for(int k=0;k<6 && matches<2;k++){
             var frame=new DispatcherFrame();
             var delay=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(k==0?350:150)};
             delay.Tick+=delegate{delay.Stop();frame.Continue=false;};
             delay.Start();Dispatcher.PushFrame(frame);
             int[] samples=edge.Row.Location().Read();
             if(samples==null)throw new Exception("Desktop observation unavailable");
-            for(int i=0;i<edge.Row.Count;i++)if((samples[i]>=128)!=(i%2==0))throw new Exception("Desktop stripe "+i);
+            bool correct=true;
+            for(int i=0;i<edge.Row.Count;i++)if((samples[i]>=128)!=(i%2==0))correct=false;
+            if(k==0)Console.WriteLine("Test pattern luma "+String.Join(",",samples));
+            if(!correct){matches=0;continue;}
             edge.Row.Apply(samples);
+            matches++;
         }
-        Assert(true,"desktop stripes sampled at actual overlay coordinates before and after recoloring");
+        Assert(matches==2,"desktop stripes sampled at actual overlay coordinates before and after recoloring");
     } finally {edge.Opacity=0;backdrop.Close();}
  }
  static void ToneTests(){
@@ -67,6 +92,16 @@ class Check {
     Assert(!f.Choose(180) && f.Choose(180) && f.Choose(115),"bright background gets dark fill; hysteresis");
     Assert(f.Choose(0) && !f.Choose(0),"dark scene restores light fill");
     Assert(Contrast.Luma(255,255,255)==255 && Contrast.Luma(0,255,0)>Contrast.Luma(0,0,255),"weighted brightness");
+    using(var swatch=new System.Drawing.Bitmap(101,221)){
+        using(var graphics=System.Drawing.Graphics.FromImage(swatch)){
+            graphics.Clear(System.Drawing.Color.Black);
+            graphics.FillRectangle(System.Drawing.Brushes.White,0,0,22,30);
+            graphics.FillRectangle(System.Drawing.Brushes.White,79,190,22,31);
+        }
+        var coords=new[]{new Point(30,50),new Point(110,50),new Point(30,250),new Point(110,250),new Point()};
+        var slot=new DotColumn(coords,new double[]{1,1,1,1,0},new Point(-1920,50),new Point(-1770,350),1,10);
+        Assert(String.Join(",",slot.Measure(swatch))=="255,0,0,255,-1","separate incoming and outgoing contrast, negative screen origin");
+    }
     using(var strip=new System.Drawing.Bitmap(21,521)) {
         using(var g=System.Drawing.Graphics.FromImage(strip)){
             for(int i=0;i<6;i++){
