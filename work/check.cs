@@ -78,6 +78,123 @@ class Check {
         Assert(Math.Abs(distance-11.2)<.00001,"vertical sprint at "+hz+" Hz");
     }
  }
+ sealed class FakePads : GamepadInput.IDevices {
+    public int xbox=-1,joy=-1,reads,capsReads;
+    public GamepadInput.XGamepad pad;
+    public GamepadInput.JoyInfoEx info;
+    public GamepadInput.JoyCaps caps;
+    public bool ReadXbox(int slot,out GamepadInput.XState value){
+        reads++; value=new GamepadInput.XState{Gamepad=pad};return xbox==slot;
+    }
+    public bool ReadJoystick(int slot,out GamepadInput.JoyInfoEx value){
+        reads++; value=info;return slot==joy;
+    }
+    public bool GetCaps(int slot,out GamepadInput.JoyCaps value){
+        capsReads++; value=caps;return slot==joy;
+    }
+ }
+ static void GamepadTests(){
+    Assert(Marshal.SizeOf(typeof(GamepadInput.XState))==16 &&
+        Marshal.SizeOf(typeof(GamepadInput.JoyInfoEx))==52 &&
+        Marshal.SizeOf(typeof(GamepadInput.JoyCaps))==728,"Windows controller structure sizes");
+    var native=new GamepadInput().Read(0,.2,StickAxes.Auto);
+    Console.WriteLine("Windows controller probe: "+(!native.Connected?"none":native.Generic?"WinMM":"XInput"));
+    var hw=new FakePads();
+    var reader=new GamepadInput(hw);
+    Assert(!reader.Read(0,.2,StickAxes.Auto).Connected,"no pad at startup");
+    int probes=hw.reads;
+    hw.xbox=3;
+    Assert(!reader.Read(900,.2,StickAxes.Auto).Connected && probes==hw.reads,"idle device scan throttling");
+    hw.pad=new GamepadInput.XGamepad{LeftX=32767,RightY=32767,Buttons=0x100};
+    var s=reader.Read(1000,.2,StickAxes.Auto);
+    Assert(s.Connected && !s.Generic && s.Name=="XInput 手柄 4" &&
+        s.Move==new Vector(1,0) && s.Look==new Vector(0,-1) && s.Boost,"XInput slot 4, signed axes and LB");
+    probes=hw.reads;
+    hw.pad=new GamepadInput.XGamepad{LeftX=-32768,LeftY=-32768,RightX=-32768,Buttons=0x200};
+    s=reader.Read(1010,.2,StickAxes.Auto);
+    Assert(hw.reads==probes+1 && Math.Abs(s.Move.Length-1)<1e-6 && s.Move.X<0 && s.Move.Y>0 &&
+        s.Look.X==-1 && s.Boost,"active device only, diagonal bound and RB");
+    hw.pad=new GamepadInput.XGamepad{LeftX=3500,LeftY=3500,RightY=3000,Buttons=9};
+    s=reader.Read(1020,.2,StickAxes.Auto);
+    Assert(s.Look.Length==0 && s.Move.X>.7 && s.Move.Y<-.7,"radial dead zone and diagonal D-pad");
+    hw.pad=new GamepadInput.XGamepad{LeftX=19660,Buttons=4};
+    s=reader.Read(1030,.2,StickAxes.Auto);
+    Assert(Math.Abs(s.Move.X-.5)<.001 && s.Move.Y==0,"analog half speed, stick takes precedence over D-pad");
+    Assert(GamepadInput.Filter(new Vector(.1,.1),.2).Length==0 &&
+        GamepadInput.Filter(new Vector(.1,.1),.1).Length>0 &&
+        GamepadInput.Filter(new Vector(),0).Length==0,"adjustable center dead zone");
+    hw.joy=6;
+    hw.caps=new GamepadInput.JoyCaps{Name="Test pad",XMax=65535,YMax=65535,Caps=0x10};
+    hw.info=new GamepadInput.JoyInfoEx{X=32768,Y=0,Pov=0xffff};
+    hw.xbox=-1;
+    s=reader.Read(1040,.2,StickAxes.Auto);
+    Assert(s.Generic && s.Name.Contains("Test pad") && s.Move.Y<-.99 && s.Look.Length==0,
+        "WinMM up matches XInput up, no phantom missing axes");
+    hw.info.Y=32768;hw.info.Pov=27000;
+    s=reader.Read(1050,.2,StickAxes.Auto);
+    Assert(s.Move.X<-.99 && hw.capsReads==1,"generic left POV and cached capabilities");
+    hw.info.Pov=0xffff;
+    Assert(reader.Read(1060,.2,StickAxes.Auto).Move.Length==0,"neutral POV");
+    hw.joy=-1;
+    Assert(!reader.Read(1070,.2,StickAxes.Auto).Connected,"disconnect clears input");
+    hw.joy=6;
+    hw.caps.Caps=15;
+    hw.caps.ZMax=hw.caps.RMax=hw.caps.UMax=hw.caps.VMax=65535;
+    hw.info.U=hw.info.V=32768;
+    s=reader.Read(2100,.2,StickAxes.Auto);
+    Assert(s.Generic && s.Look.Length==0 && hw.capsReads==2,"reconnect refreshes capabilities, ignores trigger axes");
+    hw.info.V=65535;
+    s=reader.Read(2110,.2,StickAxes.Auto);
+    Assert(s.Look.Y>.99,"generic U/V right stick");
+    hw.info.Z=65535;
+    s=reader.Read(2120,.2,StickAxes.ZR);
+    Assert(s.Look.X>.7 && s.Look.Y<-.7 && Math.Abs(s.Look.Length-1)<.001,"manual Z/R right stick");
+    hw.xbox=2;hw.pad=new GamepadInput.XGamepad{Buttons=2};
+    s=reader.Read(3200,.2,StickAxes.Auto);
+    Assert(!s.Generic && s.Move==new Vector(0,1) && s.Look.Length==0,"prefer XInput without duplicating WinMM input");
+ }
+ static void PadControls(PanelApp p,FakePads hw){
+    var w=p.Ui;
+    var mini=(Dots)((Canvas)w.FindName("Scene")).Children[1];
+    var ctrl=(Grid)w.FindName("PadControls");
+    var gain=(Slider)w.FindName("PadGain");
+    var hint=(TextBlock)w.FindName("Hint");
+    Assert(!ctrl.IsVisible && hw.reads==0,"keyboard and mouse by default, no pad polling");
+    hw.xbox=0;hw.pad=new GamepadInput.XGamepad{LeftX=-32768};
+    Click(w,"PadOnly");
+    Preview(w,"outputs/preview-gamepad.png");
+    Assert(ctrl.IsVisible && gain.IsEnabled && !((Button)w.FindName("Input")).IsEnabled &&
+        !((Slider)w.FindName("Gain")).IsVisible,"pad-only button and independent controls");
+    p.AdvanceMotion(1,0,false,new Vector(1,0),.1);
+    Assert(mini.centers[0].X<mini.Width/2 && hint.Text.Contains("XInput"),"pad only ignores keyboard and mouse");
+    Click(w,"Reverse");
+    p.AdvanceMotion(0,0,false,new Vector(),.1);
+    Assert(mini.centers[0].X>mini.Width/2,"reverse applies to gamepad");
+    Click(w,"Follow");
+    hw.pad=new GamepadInput.XGamepad{RightY=32767};
+    Click(w,"Sticks");
+    p.AdvanceMotion(0,0,false,new Vector(),.1);
+    Assert(!gain.IsEnabled && mini.centers[2].Y==mini.Height/2,"left stick only");
+    Click(w,"Sticks"); Click(w,"PadFlip");
+    hw.pad.LeftX=-32768;
+    p.AdvanceMotion(0,0,false,new Vector(),.1);
+    Assert(gain.IsEnabled && mini.centers[2].Y>mini.Height/2 && mini.centers[2].X==mini.Width/2,"right stick only, separate Y inversion");
+    Click(w,"Sticks"); Click(w,"PadFlip");
+    Click(w,"AllInputs");
+    Preview(w,"outputs/preview-mixed.png");
+    hw.pad=new GamepadInput.XGamepad{LeftX=-32768};
+    p.AdvanceMotion(1,0,false,new Vector(),.1);
+    Assert(mini.centers[0].X==mini.Width/2 && ((Slider)w.FindName("Gain")).IsEnabled && ctrl.IsVisible,"combined inputs cancel equal and opposite movement");
+    hw.xbox=-1;
+    p.AdvanceMotion(0,0,false,new Vector(),.1);
+    Assert(hint.Text.Contains("等待"),"disconnection updates status immediately");
+    Click(w,"Fixed");
+    int previous=hw.reads;
+    p.AdvanceMotion(0,0,false,new Vector(),.1);
+    Assert(previous==hw.reads,"fixed reference stops polling");
+    Click(w,"Both");Click(w,"Follow");
+    Assert(!ctrl.IsVisible && ((Slider)w.FindName("Gain")).IsVisible,"switching back restores keyboard and mouse UI");
+ }
  static void DesktopContrast(Edge edge){
     // A narrow, non-activating test pattern. Do not store or export desktop pixels.
     var backdrop=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
@@ -232,7 +349,7 @@ class Check {
     m.Reset();for(int i=0;i<25;i++)b=m.Step(new Vector(20,0),.02,1,100,1,false);
     Assert((a-b).Length<1e-6,"stable across frame rates");
     Assert(m.Step(new Vector(80000,90000),.016,3,100,1,false).Length<1.00001,"flick limit");
-    Assert(Math.Abs(MouseLook.Combine(new Vector(1.4,0),new Vector(1,0)).Length-1.4)<1e-6,"combined bound");
+    Assert(Math.Abs(MouseLook.Combine(new Vector(1.4,0),new Vector(1,0),new Vector()).Length-1.4)<1e-6,"combined bound");
     for(int i=0;i<60;i++)a=m.Step(new Vector(),.016,1,100,1,false);
     Assert(a.Length==0,"return without moving pointer position");
     m.Step(new Vector(30,5),.016,1,100,1,false);
@@ -243,27 +360,33 @@ class Check {
  [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out Bounds b);
  struct Bounds {public int left,top,right,bottom;}
  static void Assert(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);}
+ static void Preview(Window w,string path){
+    w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(delegate{}));
+    w.UpdateLayout();
+    var root=(FrameworkElement)w.Content;
+    int width=(int)root.ActualWidth,height=(int)root.ActualHeight;
+    Console.WriteLine(path+" "+width+"x"+height);
+    var bmp=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+    bmp.Render(root);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
+    using(var f=File.Create(path))enc.Save(f);
+ }
  [STAThread]public static int Main(string[] args){
  try{
  MouseTests();
+ GamepadTests();
  var t=Movement.Target(1,1,-1,true);
  Assert(Math.Abs(t.Length-1.4)<.001 && t.X>0 && t.Y<0,"diagonal + boost");
  Assert(Movement.Target(2,1,0,false).X==-1 && Movement.Target(0,1,1,true).Length==0,"reverse and fixed");
  Application app=new Application();app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
  ToneTests();
  MotionTests();
- PanelApp p=new PanelApp(); Window w=p.Ui;
+ var pads=new FakePads();
+ PanelApp p=new PanelApp(new GamepadInput(pads)); Window w=p.Ui;
  var helper=new WindowInteropHelper(w);
  w.ShowActivated=false;w.ShowInTaskbar=false;w.Opacity=0;w.Show();
- w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(delegate{}));
- w.UpdateLayout();
  Console.WriteLine(((TextBlock)w.FindName("ShowKey")).Text+" "+((TextBlock)w.FindName("ModeKey")).Text);
- var root=(FrameworkElement)w.Content;
- int width=(int)root.ActualWidth,height=(int)root.ActualHeight;
- Console.WriteLine(width+"x"+height);
- var bmp=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
- bmp.Render(root);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
- using(var f=File.Create("work/preview.png"))enc.Save(f);
+ Preview(w,"work/preview.png");
+ PadControls(p,pads);
  RateControls(p);
  if(args.Length>0){
  SendMessage(helper.Handle,0x312,new IntPtr(12),IntPtr.Zero);
@@ -290,6 +413,8 @@ class Check {
     Click(w,"Follow");
     Assert(ReceivesMouse(helper.Handle),"raw mouse registered in background");
     Click(w,"KeysOnly");Assert(!ReceivesMouse(helper.Handle),"keyboard only releases mouse");
+    Click(w,"PadOnly");Assert(!ReceivesMouse(helper.Handle),"pad only releases mouse");
+    Click(w,"AllInputs");Assert(ReceivesMouse(helper.Handle),"pad plus keyboard and mouse");
     Click(w,"MouseOnly");Assert(ReceivesMouse(helper.Handle),"mouse only");
     Click(w,"Fixed");Assert(!ReceivesMouse(helper.Handle),"fixed releases mouse");
     Click(w,"Reverse");Assert(ReceivesMouse(helper.Handle),"dynamic resumes mouse");

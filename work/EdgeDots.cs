@@ -163,6 +163,7 @@ class Edge : Window {
     public void Raise() { Native.SetWindowPos(H,new IntPtr(-1),0,0,0,0,0x13); }
 }
 class PanelApp {
+    enum Source { Both,MouseOnly,KeysOnly,PadOnly,AllInputs }
     public Window Ui;
     Canvas scene;
     Dots[] mini = new Dots[2];
@@ -172,13 +173,22 @@ class PanelApp {
     bool sampling;
     readonly Stopwatch sampleClock=Stopwatch.StartNew();
     byte[] landscapePixels;
-    Slider band,loopRate,alpha,gain,release,diameter;
-    int mode=0, last=1, input=0, source=0;
+    Slider band,loopRate,alpha,gain,release,diameter,padGain,deadZone;
+    int mode=0, last=1, input=0, sticks=0;
+    Source source=Source.Both;
+    StickAxes axes=StickAxes.Auto;
+    bool flipPad;
     bool flipY,mouseError,closing;
     readonly RawMouse raw=new RawMouse();
+    readonly GamepadInput gamepad;
+    readonly Stopwatch padClock=Stopwatch.StartNew();
     readonly MouseLook look=new MouseLook();
+    GamepadState padState=GamepadState.None;
     bool Listening {get{return !closing && mode!=0 && (enabled || Ui.IsActive);}}
-    bool MouseActive {get{return Listening && source!=2;}}
+    bool UseKeys {get{return source==Source.Both || source==Source.KeysOnly || source==Source.AllInputs;}}
+    bool UseMouse {get{return source==Source.Both || source==Source.MouseOnly || source==Source.AllInputs;}}
+    bool UsePad {get{return source==Source.PadOnly || source==Source.AllInputs;}}
+    bool MouseActive {get{return Listening && UseMouse;}}
     Screen monitor=Screen.PrimaryScreen;
     Movement movement=new Movement();
     DispatcherTimer timer=new DispatcherTimer(DispatcherPriority.Normal);
@@ -190,14 +200,16 @@ class PanelApp {
     Button Btn(string n) {return Find<Button>(n);}
     TextBlock Label(string n) {return Find<TextBlock>(n);}
     public static SolidColorBrush Ink(string color) {return new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));}
-    public PanelApp() {
+    public PanelApp():this(new GamepadInput()){}
+    internal PanelApp(GamepadInput controller) {
+        gamepad=controller;
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml")) {
             Ui=(Window)XamlReader.Load(stream);
         }
         Ui.MaxHeight=SystemParameters.WorkArea.Height-8;
         Ui.MaxWidth=SystemParameters.WorkArea.Width;
         Ui.PreviewKeyDown+=delegate(object sender, KeyEventArgs e) {
-            if (mode!=0 && source!=1 && input!=2 && (e.Key==Key.Left || e.Key==Key.Right || e.Key==Key.Up || e.Key==Key.Down))
+            if (mode!=0 && UseKeys && input!=2 && (e.Key==Key.Left || e.Key==Key.Right || e.Key==Key.Up || e.Key==Key.Down))
                 e.Handled=true;
         };
         scene=Find<Canvas>("Scene");
@@ -220,6 +232,9 @@ class PanelApp {
         }
         alpha=Find<Slider>("Alpha");
         gain=Find<Slider>("Gain"); release=Find<Slider>("Release");
+        padGain=Find<Slider>("PadGain"); deadZone=Find<Slider>("DeadZone");
+        padGain.ValueChanged+=delegate{UpdatePadControls();};
+        deadZone.ValueChanged+=delegate{UpdatePadControls();};
         diameter=Find<Slider>("Diameter");
         band=Find<Slider>("Band");
         loopRate=Find<Slider>("LoopRate");
@@ -236,12 +251,20 @@ class PanelApp {
         alpha.ValueChanged+=delegate{Update();};
         modes=new Button[]{Btn("Fixed"),Btn("Follow"),Btn("Reverse")};
         for(int i=0;i<3;i++) {int j=i; modes[i].Click+=delegate{Select(j);};}
-        sources=new Button[]{Btn("Both"),Btn("MouseOnly"),Btn("KeysOnly")};
-        for(int i=0;i<3;i++) {int j=i;sources[i].Click+=delegate{source=j;Select(mode);};}
+        sources=new Button[Enum.GetNames(typeof(Source)).Length];
+        foreach(Source option in Enum.GetValues(typeof(Source))){
+            Source selected=option;
+            var button=Btn(selected.ToString());
+            sources[(int)selected]=button;
+            button.Click+=delegate{source=selected;Select(mode);};
+        }
         tones=new Button[]{Btn("AutoTone"),Btn("LightTone"),Btn("DarkTone")};
         for(int i=0;i<3;i++){int j=i;tones[i].Click+=delegate{SetTone(j);};}
         SetTone(0);
         Btn("Flip").Click+=delegate{flipY=!flipY;Select(mode);};
+        Btn("PadFlip").Click+=delegate{flipPad=!flipPad;UpdatePadControls();};
+        Btn("Sticks").Click+=delegate{sticks=(sticks+1)%3;UpdatePadControls();};
+        Btn("Axes").Click+=delegate{axes=(StickAxes)(((int)axes+1)%3);UpdatePadControls();};
         Btn("Input").Click+=delegate{input=(input+1)%3; Update();};
         Btn("Monitor").Click+=delegate{
             Screen[] all=Screen.AllScreens;
@@ -328,12 +351,14 @@ class PanelApp {
         mode=which;
         if(mode!=0)last=mode;
         Highlight(modes,mode);
-        Highlight(sources,source);
+        Highlight(sources,(int)source);
         RefreshInput();
     }
     void RefreshInput() {
         if(closing)return;
         raw.Take(); look.Reset(); movement.Reset(); frame.Restart();
+        gamepad.Reset();
+        padState=GamepadState.None;
         if(handle!=IntPtr.Zero)mouseError=!raw.Listen(handle,MouseActive);
         timer.Interval=TimeSpan.FromMilliseconds(Listening?16:120);
         Update();
@@ -341,28 +366,52 @@ class PanelApp {
     void UpdateSpeedText() {
         Label("SpeedText").Text=loopRate.Value.ToString("0.00")+" 次/秒";
     }
+    void UpdateHint() {
+        Label("Hint").Foreground=Ink(mouseError?"#FFBE91":"#ADBDCD");
+        Label("Hint").Text=mouseError?"鼠标输入切换失败，可重新选择输入来源。":
+            mode==0?"圆点已固定。选择同向或反向即可恢复联动。":
+            UsePad&&padState.Connected?"已连接 "+padState.Name+"。推得越远，圆点移动越快。":
+            UsePad?"等待手柄连接。面板在前台或显示侧点时自动检测，无需选择品牌。":
+            source==Source.MouseOnly?"持续移动鼠标即可循环。拖动速度滑块调速，滚轮微调。":
+            "按住移动键持续循环，Shift 加速。拖动速度滑块调速，滚轮微调。";
+    }
+    void UpdatePadControls(){
+        Label("DeadText").Text=deadZone.Value+" %";
+        Label("PadGainText").Text=(padGain.Value/10).ToString("0.0")+" ×";
+        Btn("Sticks").Content=new[]{"双摇杆","仅左摇杆","仅右摇杆"}[sticks]+"   ›";
+        Btn("PadFlip").Content=flipPad?"右杆 Y 反转   ›":"右杆 Y 正常   ›";
+        bool generic=padState.Generic;
+        Btn("Axes").Content=generic?"右杆轴 "+new[]{"自动","Z / R","U / V"}[(int)axes]+"   ›":
+            padState.Connected?"XInput 标准轴":"右杆轴 自动";
+        Btn("Axes").IsEnabled=generic && sticks!=1;
+        Btn("Axes").Opacity=Btn("Axes").IsEnabled?1:.55;
+        foreach(string id in new[]{"PadFlip","PadGain","PadGainText","PadGainTitle"}){
+            var control=Find<UIElement>(id);
+            control.IsEnabled=sticks!=1;
+            control.Opacity=sticks==1?.45:1;
+        }
+    }
     public void Update() {
         string keys=new[]{"WASD + 方向键","仅方向键","仅 WASD"}[input];
         Btn("Input").Content=keys+"   ›";
         Btn("Flip").Content=flipY?"鼠标 Y 反转   ›":"鼠标 Y 正常   ›";
-        Btn("Input").IsEnabled=source!=1;
-        Btn("Input").Opacity=source==1?.45:1;
+        Btn("Input").IsEnabled=UseKeys;
+        Btn("Input").Opacity=UseKeys?1:.45;
         foreach(string id in new[]{"Gain","Release","GainTitle","ReturnTitle","GainText","ReturnText","Flip"}){
             var control=Find<UIElement>(id);
-            control.IsEnabled=source!=2;
-            control.Opacity=source==2?.45:1;
+            control.IsEnabled=UseMouse;
+            control.Opacity=UseMouse?1:.45;
+            if(id!="Flip")control.Visibility=source==Source.PadOnly?Visibility.Collapsed:Visibility.Visible;
         }
+        Find<Grid>("PadControls").Visibility=UsePad?Visibility.Visible:Visibility.Collapsed;
+        UpdatePadControls();
         var rect=monitor.Bounds;
         Btn("Monitor").Content=String.Format("{0}  ·  {1} × {2}{3}", monitor.Primary?"主屏":"屏幕 "+(Array.IndexOf(Screen.AllScreens,monitor)+1),rect.Width,rect.Height,Screen.AllScreens.Length>1?"   ›":"");
         Btn("Monitor").IsEnabled=Screen.AllScreens.Length>1;
         Label("Status").Text=enabled?"●   屏幕侧点已开启":"○   仅面板预览";
         Label("Status").Foreground=Ink(enabled?"#77E9CD":"#ADBDCD");
         Btn("Toggle").Content=enabled?"隐藏侧点":"显示侧点";
-        Label("Hint").Foreground=Ink(mouseError?"#FFBE91":"#ADBDCD");
-        Label("Hint").Text=mouseError?"鼠标输入切换失败，请重试或选择仅键盘。":
-            mode==0?"圆点已固定。选择同向或反向即可恢复联动。":
-            source==1?"持续移动鼠标即可循环。拖动速度滑块调速，滚轮微调。":
-            "按住移动键持续循环，Shift 加速。拖动速度滑块调速，滚轮微调。";
+        UpdateHint();
         Label("GainText").Text=(gain.Value/10).ToString("0.0")+" ×";
         Label("ReturnText").Text=release.Value+" ms";
         Label("BandText").Text=band.Value+" px";
@@ -416,7 +465,7 @@ class PanelApp {
         }
         if(!Listening)return;
         int x=0,y=0;
-        if(source!=1){
+        if(UseKeys){
             x=Pressed('D',39)-Pressed('A',37);
             y=Pressed('S',40)-Pressed('W',38);
         }
@@ -425,8 +474,25 @@ class PanelApp {
         AdvanceMotion(x,y,shift,mouse,elapsed);
     }
     internal void AdvanceMotion(int x,int y,bool shift,Vector mouse,double elapsed) {
-        var keyboard=Movement.Target(mode,x,y,shift);
-        var target=MouseLook.Combine(keyboard,mouse);
+        if(mode==0)return;
+        var keyboard=UseKeys?Movement.Target(mode,x,y,shift):new Vector();
+        var controller=new Vector();
+        if(UsePad){
+            var pad=gamepad.Read(padClock.ElapsedMilliseconds,deadZone.Value/100,axes);
+            if(pad.Name!=padState.Name || pad.Connected!=padState.Connected){
+                padState=pad;
+                UpdateHint();
+                UpdatePadControls();
+            }
+            if(pad.Connected){
+                if(flipPad)pad.Look.Y=-pad.Look.Y;
+                if(sticks!=2)controller+=pad.Move;
+                if(sticks!=1)controller+=pad.Look*(padGain.Value/10);
+                if(mode==2)controller=-controller;
+                if(pad.Boost)controller*=1.4;
+            }
+        }
+        var target=MouseLook.Combine(keyboard,UseMouse?mouse:new Vector(),controller);
         if(movement.AdvanceLoop(target,loopRate.Value,elapsed))Paint();
     }
 }
