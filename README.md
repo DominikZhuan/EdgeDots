@@ -4,9 +4,9 @@
 
 如果你在玩第一人称射击游戏（FPS）或其他 3D 游戏时，一跑动、转身就容易头晕、恶心，可以试试在屏幕边缘加一组视觉参照。EdgeDots 在屏幕左右各显示五个半透明圆点，用余光就能看到。圆点可以随键盘、鼠标或手柄输入循环移动，也可以固定在两侧。
 
-**[下载 EdgeDots 2.4（键鼠版 EXE）](https://github.com/DominikZhuan/EdgeDots/releases/download/v2.4/EdgeDots-2.4.exe)** · [版本说明与文件校验](https://github.com/DominikZhuan/EdgeDots/releases/tag/v2.4)
+**[下载 Windows 版 EXE](https://github.com/DominikZhuan/EdgeDots/releases/latest)** · [历史版本](https://github.com/DominikZhuan/EdgeDots/releases) · [MITNC-1.0 许可证](LICENSE)
 
-**手柄支持从 2.5 开始提供。** 需要手柄联动时，请使用 [2.5 源码构建](#从源码构建)。
+在发布页的 **Assets** 下选择 `.exe` 文件。手柄联动需要 2.5 或更高版本。
 
 适用于 64 位 Windows 10 / 11，需要 .NET Framework 4.8。下载后双击运行，无需安装。建议将游戏设为**无边框窗口**。
 
@@ -92,3 +92,11 @@
 `desktop` 会短暂创建侧点窗口，检查长按循环、缓停、调速、键鼠联动、快捷键和窗口位置，并生成 `work/preview.png`。它会模拟 30、60 和 144 帧/秒的计时。测试还会探测 Windows 手柄接口，并用模拟输入验证摇杆方向、十字键、死区、断开重连和输入来源切换。
 
 `stripes` 需要桌面处于解锁状态，会在可见的 Windows 桌面两侧短暂显示明暗色带，检查自动对比取色。两项测试均不会启动游戏。
+
+## 许可证
+
+EdgeDots 采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。© 2026 DominikZhuan
+
+除许可证第 2 条列明的 Anthropic, PBC 及其他排除对象外，用户可在遵守条款的前提下使用、修改、分发和销售本项目。分发副本或实质性部分时，须保留版权声明、许可声明及第 2 条。衍生作品和再授权也须遵守第 2 条。
+
+完整条款见 [LICENSE](LICENSE)。构建脚本会把该文件嵌入 EXE。许可证模板来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
