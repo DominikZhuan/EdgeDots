@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>EdgeDots</title>
+  <g fill="none" stroke-width="27" stroke-linecap="round">
+    <path d="M60 100 A73 73 0 0 1 196 100" stroke="#10BDBB"/>
+    <path d="M60 100 A73 73 0 0 1 196 100" transform="rotate(180 128 128)" stroke="#147CF1"/>
+  </g>
+  <circle cx="128" cy="128" r="31" fill="#1474F4"/>
+  <g id="edge">
+    <circle cx="22" cy="61" r="15" fill="#1CB7CD"/>
+    <circle cx="22" cy="128" r="18" fill="#0D94E9"/>
+    <circle cx="22" cy="195" r="15" fill="#1CB7CD"/>
+  </g>
+  <use xlink:href="#edge" transform="translate(212 0)"/>
+</svg>
